@@ -1,0 +1,5 @@
+.venv/
+deployment/frontend_app/node_modules/
+__pycache__/
+*.pkl
+.DS_Store
