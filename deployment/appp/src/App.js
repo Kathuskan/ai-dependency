@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { fetchRiskLabel } from './apiService';
 
 function App() {
-  const [riskLevel, setRiskLevel] = useState(null);
+  const [assessmentData, setAssessmentData] = useState(null); // Will hold both risk_level and top_factors
   const [isLoading, setIsLoading] = useState(false);
   
   // State to hold the user's input values
@@ -26,11 +26,13 @@ function App() {
     e.preventDefault();
     setIsLoading(true);
     
-    // The backend will automatically fill the missing 44 columns with zeros
+    // The backend now returns { risk_level, top_factors, status }
     const result = await fetchRiskLabel(formData);
-    setRiskLevel(result);
+    setAssessmentData(result);
     setIsLoading(false);
   };
+
+  const riskLevel = assessmentData?.risk_level;
 
   return (
     <div style={{ fontFamily: 'Times New Roman', padding: '40px', maxWidth: '600px', margin: '0 auto' }}>
@@ -98,12 +100,12 @@ function App() {
             marginTop: '10px'
           }}
         >
-          {isLoading ? 'Analyzing Data...' : 'Calculate Dependency Risk'}
+          {isLoading ? 'Analyzing Data with AI...' : 'Calculate Dependency Risk'}
         </button>
       </form>
 
-      {/* Dynamic Results Display */}
-      {riskLevel && (
+      {/* Dynamic Results & Explainable AI Display */}
+      {assessmentData && (
         <div style={{ 
           marginTop: '30px', 
           padding: '20px', 
@@ -112,9 +114,19 @@ function App() {
           borderRadius: '4px'
         }}>
           <h2 style={{ margin: '0 0 10px 0', color: '#2c3e50' }}>Assessment Complete</h2>
-          <p style={{ fontSize: '24px', margin: 0 }}>
+          <p style={{ fontSize: '22px', margin: '0 0 15px 0' }}>
             Your Risk Level is: <strong>{riskLevel}</strong>
           </p>
+          
+          {/* Render SHAP Explanations */}
+          <div style={{ marginTop: '15px', borderTop: '1px solid rgba(0,0,0,0.1)', paddingTop: '10px' }}>
+            <h4 style={{ margin: '0 0 8px 0', color: '#34495e' }}>Key Contributing Factors (Powered by SHAP):</h4>
+            <ul style={{ margin: 0, paddingLeft: '20px', color: '#2c3e50' }}>
+              {assessmentData.top_factors.map((factor, index) => (
+                <li key={index} style={{ marginBottom: '5px', fontSize: '15px' }}>{factor}</li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
     </div>

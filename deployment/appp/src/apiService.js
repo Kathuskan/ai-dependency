@@ -1,24 +1,16 @@
-// Be sure to change 5001 to 5000 if you used Option 2 earlier
-const API_URL = 'http://localhost:5001/predict'; 
-
-export const fetchRiskLabel = async (userAnswers) => {
+export async function fetchRiskLabel(formData) {
   try {
-    const response = await fetch(API_URL, {
+    const response = await fetch('http://127.0.0.1:5001/predict', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(userAnswers),
+      body: JSON.stringify(formData),
     });
-
-    if (response.ok) {
-      const data = await response.json();
-      return data.risk_level;
-    } else {
-      throw new Error('Failed to fetch prediction');
-    }
+    const data = await response.json();
+    return data; // Returns the full object containing { risk_level, top_factors, status }
   } catch (error) {
-    console.error('Error connecting to the ML server:', error);
-    return 'Error connecting to the server';
+    console.error('Error communicating with Flask backend:', error);
+    return { risk_level: 'Error', top_factors: ['Could not connect to server.'] };
   }
-};
+}

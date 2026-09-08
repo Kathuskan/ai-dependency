@@ -2,21 +2,30 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 import joblib
 import pandas as pd
+import os
 import traceback
+import shap
 
 app = Flask(__name__)
 # Enable CORS so your React frontend can communicate with this API
 CORS(app) 
 
-# Load your trained model
-# Adjust the path if your directory structure is slightly different
-try:
-    model = joblib.load('../../models/dependency_classifier.pkl')
-    print("Model loaded successfully.")
-except Exception as e:
-    print(f"Error loading model: {e}")
+# Dynamically set absolute paths to avoid terminal directory errors
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+models_dir = os.path.join(BASE_DIR, 'models')
 
-# deployment/backend_api/app.py (Replace the /predict block with this)
+# Load the trained model, the scaler, and the exact column architecture
+try:
+    model = joblib.load(os.path.join(models_dir, 'dependency_classifier.pkl'))
+    scaler = joblib.load(os.path.join(models_dir, 'scaler.pkl'))
+    expected_columns = joblib.load(os.path.join(models_dir, 'model_columns.pkl'))
+    
+    # Initialize the SHAP TreeExplainer safely after model is loaded
+    explainer = shap.TreeExplainer(model)
+    
+    print("Model, Scaler, Column Architecture, and SHAP Explainer loaded successfully.")
+except Exception as e:
+    print(f"Error loading model dependencies: {e}")
 
 @app.route('/predict', methods=['POST'])
 def predict():
@@ -24,55 +33,64 @@ def predict():
         data = request.json
         input_df = pd.DataFrame([data])
         
-        # The exact 48 columns the Random Forest model was trained on, in order
-        expected_columns = [
-            'age', 'education_level', 'income_level', 'daily_ai_chat_hours', 
-            'human_social_interaction_hours', 'social_media_hours_daily', 
-            'screen_time_total_hours', 'number_of_close_friends', 'loneliness_score', 
-            'emotional_attachment_score', 'real_relationship_satisfaction', 'sleep_hours', 
-            'sleep_quality_score', 'exercise_hours_weekly', 'anxiety_score', 
-            'depression_score', 'stress_score', 'self_esteem_score', 'gender_Male', 
-            'gender_Non-binary', 'gender_Prefer not to say', 
-            'occupation_status_Employed Part-Time', 'occupation_status_Freelancer', 
-            'occupation_status_Student', 'occupation_status_Unemployed', 
-            'relationship_status_In a Relationship', 'relationship_status_Married', 
-            'relationship_status_Single', 'living_situation_With Family', 
-            'living_situation_With Partner', 'living_situation_With Roommates', 
-            'country_region_Asia', 'country_region_Europe', 'country_region_North America', 
-            'country_region_Oceania', 'country_region_South America', 
-            'ai_chatbot_platform_ChatGPT', 'ai_chatbot_platform_Claude', 
-            'ai_chatbot_platform_Other/Multiple', 'ai_chatbot_platform_Replika', 
-            'primary_use_case_Entertainment', 'primary_use_case_Learning', 
-            'primary_use_case_Productivity/Work', 'primary_use_case_Therapy-Substitute', 
-            'prefers_ai_over_humans_Yes', 'academic_or_work_performance_change_Improved', 
-            'academic_or_work_performance_change_Same', 'therapy_attendance_Yes'
-        ]
-        
-        # Ensure the incoming dataframe has all the expected columns, filled with 0 if missing
+        # 1. Ensure columns match
         for col in expected_columns:
             if col not in input_df.columns:
                 input_df[col] = 0
-                
-        # Reorder the dataframe to match the model's training order exactly
         input_df = input_df[expected_columns]
         
-        # Make the prediction
-        prediction = model.predict(input_df)
+        # 2. Define numerical columns and scale them
+        num_cols = [
+            'age', 'daily_ai_chat_hours', 'human_social_interaction_hours', 
+            'social_media_hours_daily', 'number_of_close_friends', 
+            'loneliness_score', 'emotional_attachment_score', 'real_relationship_satisfaction', 
+            'sleep_hours', 'sleep_quality_score', 'exercise_hours_weekly', 
+            'anxiety_score', 'depression_score', 'stress_score', 'self_esteem_score',
+            'psychological_distress_index'
+        ]
+        input_df_scaled = input_df.copy()
+        input_df_scaled[num_cols] = scaler.transform(input_df[num_cols])
         
+        # 3. Predict Risk Level
+        prediction = model.predict(input_df_scaled)
         risk_labels = {0: 'Low', 1: 'Moderate', 2: 'High'}
         result = risk_labels[prediction[0]]
         
-        return jsonify({'risk_level': result, 'status': 'success'})
+        # 4. Generate SHAP Explanations
+        shap_values = explainer.shap_values(input_df_scaled)
+        
+        # For multi-class models, shap_values is a list of arrays (one per class)
+        # We target the specific class predicted
+        predicted_class = prediction[0]
+        class_shap_values = shap_values[predicted_class][0]
+        
+        # Map feature names to their respective SHAP impact values
+        feature_impacts = dict(zip(expected_columns, class_shap_values))
+        
+        # Sort features by absolute impact to find the top drivers pushing the score
+        sorted_features = sorted(feature_impacts.items(), key=lambda x: abs(x[1]), reverse=True)
+        
+        # Grab the top 3 contributing factors for the explanation
+        top_factors = []
+        for feat, val in sorted_features[:3]:
+            direction = "elevated" if val > 0 else "reduced"
+            clean_name = feat.replace('_', ' ')
+            top_factors.append(f"Your {clean_name} significantly {direction} your risk score.")
+
+        return jsonify({
+            'risk_level': result, 
+            'top_factors': top_factors,
+            'status': 'success'
+        })
         
     except Exception as e:
         print(traceback.format_exc())
-        return jsonify({'error': str(e), 'status': 'failed'}), 400
-
+        return jsonify({'error': str(e), 'status': 'failed'}), 400    
     
 @app.route('/health', methods=['GET'])
 def health_check():
     return jsonify({'status': 'API is running!'})
 
 if __name__ == '__main__':
-    # Run the server on port 5000
+    # Run the server on port 5001
     app.run(debug=True, host='0.0.0.0', port=5001)
